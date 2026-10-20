@@ -1,4 +1,5 @@
 import * as React from "react";
+import { format, parseISO } from "date-fns";
 import { Plus, Upload } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useAuth } from "@/contexts/auth-context";
@@ -38,6 +39,7 @@ import {
   TRANSACTION_CATEGORY_LABELS,
   type Transaction,
   type TransactionType,
+  type TransactionWithProperty,
 } from "@/types/database";
 
 const ALL_CATEGORIES = [
@@ -48,7 +50,6 @@ const ALL_CATEGORIES = [
   ...DEBT_CATEGORIES,
 ] as const;
 
-type SortKey = "occurred_on" | "amount_cents" | "category";
 type UnitFilter = "all" | "property" | string;
 
 export function TransactionsPage() {
@@ -66,8 +67,6 @@ export function TransactionsPage() {
   );
   const [propertyFilter, setPropertyFilter] = React.useState("all");
   const [unitFilter, setUnitFilter] = React.useState<UnitFilter>("all");
-  const [sortKey, setSortKey] = React.useState<SortKey>("occurred_on");
-  const [sortDir, setSortDir] = React.useState<"asc" | "desc">("desc");
   const [form, setForm] = React.useState({
     property_id: "",
     unit_id: "",
@@ -132,26 +131,37 @@ export function TransactionsPage() {
     } else if (unitFilter !== "all") {
       list = list.filter((t) => t.unit_id === unitFilter);
     }
-    list.sort((a, b) => {
-      const av = a[sortKey];
-      const bv = b[sortKey];
-      if (av === bv) return 0;
-      if (av == null) return 1;
-      if (bv == null) return -1;
-      const cmp = av < bv ? -1 : 1;
-      return sortDir === "asc" ? cmp : -cmp;
-    });
+    list.sort((a, b) => b.occurred_on.localeCompare(a.occurred_on));
     return list;
-  }, [data, typeFilter, propertyFilter, unitFilter, sortKey, sortDir]);
+  }, [data, typeFilter, propertyFilter, unitFilter]);
 
-  function toggleSort(key: SortKey) {
-    if (sortKey === key) {
-      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-    } else {
-      setSortKey(key);
-      setSortDir(key === "occurred_on" ? "desc" : "asc");
+  const summary = React.useMemo(() => {
+    let incomeCents = 0;
+    let expenseCents = 0;
+    for (const t of rows) {
+      if (t.type === "income") incomeCents += t.amount_cents;
+      else expenseCents += t.amount_cents;
     }
-  }
+    return {
+      incomeCents,
+      expenseCents,
+      netCents: incomeCents - expenseCents,
+    };
+  }, [rows]);
+
+  const rowsByMonth = React.useMemo(() => {
+    const map = new Map<string, TransactionWithProperty[]>();
+    for (const t of rows) {
+      const monthKey = t.occurred_on.slice(0, 7);
+      const bucket = map.get(monthKey) ?? [];
+      bucket.push(t);
+      map.set(monthKey, bucket);
+    }
+    return [...map.entries()].sort(([a], [b]) => b.localeCompare(a));
+  }, [rows]);
+
+  const unitFilterHidesPropertyBills =
+    unitFilter !== "all" && unitFilter !== "property";
 
   async function onCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -237,7 +247,8 @@ export function TransactionsPage() {
             Ledger
           </h1>
           <p className="text-sm text-[var(--color-muted-foreground)]">
-            Income and expenses by property and unit.
+            Newest first, grouped by month. Green is money in; everything else
+            is money out.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -308,8 +319,52 @@ export function TransactionsPage() {
               </option>
             ))}
           </select>
+          {unitFilterHidesPropertyBills ? (
+            <p className="text-xs text-amber-800">
+              This unit filter hides building-wide bills (insurance, mortgage,
+              recurring). Choose “All units” or “Property-level only” to see
+              those.
+            </p>
+          ) : null}
         </div>
       </div>
+
+      {rows.length > 0 ? (
+        <Card>
+          <CardContent className="grid grid-cols-3 gap-2 p-4 text-center text-sm">
+            <div>
+              <p className="text-xs text-[var(--color-muted-foreground)]">
+                Income
+              </p>
+              <p className="font-semibold tabular-nums text-[var(--color-success)]">
+                {formatCents(summary.incomeCents)}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-[var(--color-muted-foreground)]">
+                Expenses
+              </p>
+              <p className="font-semibold tabular-nums">
+                {formatCents(summary.expenseCents)}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-[var(--color-muted-foreground)]">
+                Net
+              </p>
+              <p
+                className={`font-semibold tabular-nums ${
+                  summary.netCents >= 0
+                    ? "text-[var(--color-success)]"
+                    : "text-red-700"
+                }`}
+              >
+                {formatCents(summary.netCents)}
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
 
       {open ? (
         <Card>
@@ -487,96 +542,110 @@ export function TransactionsPage() {
           }
         />
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-[var(--color-border)] bg-white">
-          <table className="w-full min-w-[720px] text-left text-sm">
-            <thead className="border-b bg-[var(--color-muted)]/50 text-[var(--color-muted-foreground)]">
-              <tr>
-                <Th onClick={() => toggleSort("occurred_on")}>Date</Th>
-                <th className="px-3 py-2 font-medium">Property / Unit</th>
-                <Th onClick={() => toggleSort("category")}>Category</Th>
-                <Th
-                  onClick={() => toggleSort("amount_cents")}
-                  className="text-right"
-                >
-                  Amount
-                </Th>
-                <th className="px-3 py-2 font-medium">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((t) => (
-                <tr key={t.id} className="border-b last:border-0">
-                  <td className="px-3 py-3 whitespace-nowrap">{t.occurred_on}</td>
-                  <td className="px-3 py-3">
-                    <p>{t.property?.name ?? "—"}</p>
-                    <p className="text-xs text-[var(--color-muted-foreground)]">
-                      {unitLabel(t.unit_id)}
-                    </p>
-                  </td>
-                  <td className="px-3 py-3">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Badge
-                        variant={t.type === "income" ? "success" : "muted"}
-                      >
-                        {t.type}
-                      </Badge>
-                      <span>
-                        {TRANSACTION_CATEGORY_LABELS[t.category] ?? t.category}
-                      </span>
-                      {t.receipt_path ? (
-                        <Badge variant="default">receipt</Badge>
-                      ) : null}
-                    </div>
-                    {t.description ? (
-                      <p className="mt-0.5 text-xs text-[var(--color-muted-foreground)]">
-                        {t.description}
-                      </p>
-                    ) : null}
-                  </td>
-                  <td
-                    className={`px-3 py-3 text-right tabular-nums font-medium ${
-                      t.type === "income"
-                        ? "text-[var(--color-success)]"
-                        : "text-[var(--color-foreground)]"
-                    }`}
+        <div className="space-y-6">
+          {rowsByMonth.map(([monthKey, monthRows]) => {
+            let monthIncome = 0;
+            let monthExpense = 0;
+            for (const t of monthRows) {
+              if (t.type === "income") monthIncome += t.amount_cents;
+              else monthExpense += t.amount_cents;
+            }
+            const monthLabel = format(
+              parseISO(`${monthKey}-01`),
+              "MMMM yyyy",
+            );
+            return (
+              <section key={monthKey} className="space-y-2">
+                <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
+                  <h2
+                    className="text-sm font-semibold"
+                    style={{ fontFamily: "var(--font-display)" }}
                   >
-                    {t.type === "income" ? "+" : "−"}
-                    {formatCents(t.amount_cents)}
-                  </td>
-                  <td className="px-3 py-3">
-                    <RowActions
+                    {monthLabel}
+                  </h2>
+                  <p className="text-xs tabular-nums text-[var(--color-muted-foreground)]">
+                    In {formatCents(monthIncome)} · Out{" "}
+                    {formatCents(monthExpense)}
+                  </p>
+                </div>
+                <ul className="divide-y overflow-hidden rounded-lg border bg-white">
+                  {monthRows.map((t) => (
+                    <LedgerRow
+                      key={t.id}
+                      t={t}
+                      unitLabel={unitLabel(t.unit_id)}
                       onEdit={() => startEdit(t)}
                       onDelete={() => void onDelete(t.id)}
                     />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                  ))}
+                </ul>
+              </section>
+            );
+          })}
         </div>
       )}
     </div>
   );
 }
 
-function Th({
-  children,
-  onClick,
-  className = "",
+function formatLedgerDate(iso: string): string {
+  try {
+    return format(parseISO(iso), "MMM d, yyyy");
+  } catch {
+    return iso;
+  }
+}
+
+function LedgerRow({
+  t,
+  unitLabel,
+  onEdit,
+  onDelete,
 }: {
-  children: React.ReactNode;
-  onClick: () => void;
-  className?: string;
+  t: TransactionWithProperty;
+  unitLabel: string;
+  onEdit: () => void;
+  onDelete: () => void;
 }) {
+  const categoryLabel =
+    TRANSACTION_CATEGORY_LABELS[t.category] ?? t.category;
+  const isIncome = t.type === "income";
+
   return (
-    <th className={`px-3 py-2 font-medium ${className}`}>
-      <button
-        type="button"
-        className="touch-target inline-flex items-center font-medium"
-        onClick={onClick}
-      >
-        {children}
-      </button>
-    </th>
+    <li className="flex flex-col gap-2 p-4 sm:flex-row sm:items-start sm:justify-between">
+      <div className="min-w-0 flex-1 space-y-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="font-medium">{categoryLabel}</p>
+          {isIncome ? (
+            <Badge variant="success">Income</Badge>
+          ) : (
+            <Badge variant="muted">Expense</Badge>
+          )}
+          {t.receipt_path ? <Badge variant="default">Receipt</Badge> : null}
+        </div>
+        <p className="text-sm text-[var(--color-muted-foreground)]">
+          {t.property?.name ?? "Property"} · {unitLabel}
+        </p>
+        {t.description ? (
+          <p className="text-sm text-[var(--color-muted-foreground)]">
+            {t.description}
+          </p>
+        ) : null}
+        <p className="text-xs text-[var(--color-muted-foreground)]">
+          {formatLedgerDate(t.occurred_on)}
+        </p>
+      </div>
+      <div className="flex shrink-0 items-center justify-between gap-3 sm:flex-col sm:items-end">
+        <p
+          className={`text-lg font-semibold tabular-nums ${
+            isIncome ? "text-[var(--color-success)]" : "text-[var(--color-foreground)]"
+          }`}
+        >
+          {isIncome ? "+" : "−"}
+          {formatCents(t.amount_cents)}
+        </p>
+        <RowActions onEdit={onEdit} onDelete={onDelete} />
+      </div>
+    </li>
   );
 }
