@@ -19,6 +19,13 @@ import {
   DEBT_CATEGORIES,
   DEPOSIT_CATEGORIES,
 } from "@/lib/finance";
+import {
+  buildAccountantLedgerCsv,
+  downloadTextFile,
+  toAccountantProperties,
+  toLedgerExportLines,
+} from "@/lib/ledger-export";
+import { useOpsLists } from "@/hooks/use-ops";
 import { formatCents, parseDollarsInput } from "@/lib/money";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -56,6 +63,7 @@ export function TransactionsPage() {
   const { user } = useAuth();
   const properties = useProperties();
   const units = useUnits();
+  const { mortgages } = useOpsLists();
   const { data, loading, error, reload } = useTransactions();
   const { toast } = useToast();
   const [open, setOpen] = React.useState(false);
@@ -252,6 +260,41 @@ export function TransactionsPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              const csv = buildAccountantLedgerCsv(
+                toLedgerExportLines(data),
+                toAccountantProperties(properties.data),
+                units.data.map((u) => ({
+                  id: u.id,
+                  label: u.label,
+                  property_id: u.property_id,
+                })),
+                {
+                  title: "REOS accountant ledger — full ledger",
+                  mortgages: mortgages.map((m) => ({
+                    property_id: m.property_id,
+                    lender: m.lender,
+                    payment_cents: m.payment_cents,
+                  })),
+                },
+              );
+              const day = new Date().toISOString().slice(0, 10);
+              downloadTextFile(`reos-accountant-ledger-${day}.csv`, csv);
+              toast({
+                title: "Accountant ledger downloaded",
+                description:
+                  "Properties separated · income and expenses in clear columns.",
+                variant: "success",
+              });
+            }}
+            disabled={data.length === 0}
+          >
+            Export for accountant
+          </Button>
           <Button asChild size="sm" variant="outline">
             <Link to="/ledger-import">Import CSV</Link>
           </Button>

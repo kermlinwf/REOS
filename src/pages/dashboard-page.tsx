@@ -224,7 +224,7 @@ export function DashboardPage() {
               ["/turns", "Unit turns"],
               ["/property-pnl", "Property P&L"],
               ["/deals", "Deal pipeline"],
-              ["/tax-export", "Tax CSV"],
+              ["/tax-export", "Accountant export"],
               ["/ledger-import", "Import CSV"],
               ["/backup", "Backup & restore"],
               ["/scenarios", "Scenarios"],
